@@ -377,6 +377,14 @@ export const register: Register = (on, options) => {
     return result
   })
 
+  // A branch goes on under a new session id, in this same process (I23).
+  on('command.run', { command: 'branch' }, async ($, e, next) => {
+    const result = await next(e)
+    const current = await ready($)
+    await current.sessionBranched()
+    return result
+  })
+
   on('session.end', async ($, e, next) => {
     if (app) {
       if (e.reason === 'clear' || e.reason === 'resume') $.ui.close({ id: PANE_ID }).catch(() => undefined)

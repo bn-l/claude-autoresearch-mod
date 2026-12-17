@@ -10,6 +10,7 @@ import * as nodePath from "node:path";
 import { after, describe, test } from "node:test";
 
 import { ALREADY_ON, nothingToResume, resumeLead } from "../plugin/hooks/app/command.ts";
+import { BRANCHED } from "../plugin/hooks/app/index.ts";
 import { folderNote } from "../plugin/hooks/app/system-prompt.ts";
 import { Session, git, logLines, makeRepo, removeTempDir, writeFiles, type SessionOptions } from "./node-host.ts";
 
@@ -154,6 +155,51 @@ describe("the loop's folder (I20)", () => {
     const reloaded = await open(root, { store: first.host.store, loop: first.host.loop }).start();
     assert.equal(reloaded.app.isModeOn(), true);
     assert.equal(reloaded.host.view.experiment?.results.length, 4);
+  });
+});
+
+describe("/branch (I23)", () => {
+  test("the branch starts with the mode off and leaves the loop's session as it was", async () => {
+    const root = await makeRepo();
+    dirs.push(root);
+    await writeFiles(root, { ".auto/log.jsonl": log(2) });
+    const session = await open(root).start();
+    await session.turn(() => session.use("log_experiment", LOGGED));
+    assert.equal(session.app.isModeOn(), true);
+    const savedLoop = session.host.store.get("resume:s-1");
+    assert.ok(savedLoop, "the loop is saved for a restart");
+
+    // Claude Code's /branch: the window goes on under a new session id.
+    session.host.sessionIdValue = "s-branch";
+    await session.app.sessionBranched();
+
+    assert.equal(session.app.isModeOn(), false);
+    assert.equal(session.host.notices.at(-1)?.text, BRANCHED);
+    assert.equal(session.ctx.runtime.pendingResumeMessage, null);
+    assert.equal(await session.app.promptSection(), null);
+    // Its /compact is Claude Code's own again.
+    assert.equal(await session.app.compact({ trigger: "manual", messages: [] }), null);
+    // The loop's session keeps its mode and its saved loop; the branch remembers the folder.
+    assert.equal(session.host.store.get("activation:s-1:" + root), undefined);
+    assert.deepEqual(session.host.store.get("resume:s-1"), savedLoop);
+    assert.deepEqual((session.host.store.get(`activation:s-branch:${root}`) as { active: boolean }).active, false);
+    assert.equal((session.host.store.get("folder:s-branch") as { workDir: string }).workDir, root);
+
+    // Wanted here after all: /autoresearch-resume carries it on in the branch.
+    await session.app.resumeCommand();
+    assert.equal(session.app.isModeOn(), true);
+    await session.host.waitFor(() => session.host.submitted.some((text) => text.startsWith("Carry on the autoresearch loop.")), 2000, "the resume");
+  });
+
+  test("a branch while the mode is off changes nothing but the session id", async () => {
+    const root = await makeRepo();
+    dirs.push(root);
+    const session = await open(root).start();
+    session.host.sessionIdValue = "s-branch";
+    await session.app.sessionBranched();
+    assert.equal(session.app.isModeOn(), false);
+    assert.deepEqual(session.host.notices, []);
+    assert.equal(session.ctx.sessionId, "s-branch");
   });
 });
 

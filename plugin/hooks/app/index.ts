@@ -4,8 +4,18 @@
 
 import type { Host } from "./host.ts";
 import { createCtx, publish, type Ctx, type Options } from "./context.ts";
-import { loopFolder, noteLoopAtStart, reconstructState, restoreAfterReload } from "./activation.ts";
 import {
+  loopFolder,
+  noteLoopAtStart,
+  reconstructState,
+  recordAutoresearchActivation,
+  restoreAfterReload,
+  setAutoresearchMode,
+  updateWidget,
+} from "./activation.ts";
+import { rememberFolder } from "./folder.ts";
+import {
+  cancelPendingResume,
   forgetSavedResume,
   onForeignPrompt,
   onTurnComplete,
@@ -46,12 +56,20 @@ export function toolNameOf(ctx: Ctx, served: string): ToolName | null {
 /** tool.call's refusal while the mode is off (F2). */
 export const MODE_OFF_DENY = "autoresearch mode is off — run /autoresearch <goal> to start";
 
+/** The notice when /branch leaves the loop behind (I23). */
+export const BRANCHED = "Autoresearch is off in this branch; the loop stays with the conversation it ran in. /autoresearch-resume carries it on here";
+
 export interface App {
   ctx: Ctx;
   /** session.start: a new session, or this one again after a hot reload. */
   sessionStart(): Promise<void>;
   /** After /clear or /resume: another session in the same process (pi session_start). */
   sessionSwitched(): Promise<void>;
+  /**
+   * After /branch (I23): this window goes on in a copy of the conversation under a new
+   * session id. The loop stays with the session it ran in; the branch starts with the mode off.
+   */
+  sessionBranched(): Promise<void>;
   /**
    * session.end (pi session_shutdown) for `reason` (`prompt_input_exit`, `logout`,
    * `other`); resolves once what must outlive the process is written.
@@ -125,6 +143,32 @@ export function createApp(host: Host, options: Options): App {
         await remindStash(ctx);
         await noteLoopAtStart(ctx);
       }
+    },
+
+    async sessionBranched() {
+      const id = await host.sessionId();
+      if (id === ctx.sessionId) return;
+      // From here on everything is kept under the branch's id; the original session's
+      // records (its mode, its saved loop for a restart) are left as they are.
+      ctx.sessionId = id;
+      ctx.savedResume = null;
+      ctx.folderSaved = null;
+      cancelPendingResume(ctx);
+      ctx.paused = false;
+      host.closeDashboard();
+      if (ctx.runtime.autoresearchMode) {
+        if (ctx.folder) await recordAutoresearchActivation(ctx, ctx.folder.workDir, false);
+        await setAutoresearchMode(ctx, false);
+        ctx.runtime.autoResumeTurns = 0;
+        ctx.runtime.experimentsThisSession = 0;
+        ctx.runtime.lastRunChecks = null;
+        ctx.runtime.lastRunDuration = null;
+        ctx.runtime.runningExperiment = null;
+        host.notify(BRANCHED, "info");
+      }
+      // So that /autoresearch-resume, here or after a restart, finds the loop's folder.
+      await rememberFolder(ctx);
+      updateWidget(ctx);
     },
 
     async sessionEnd(reason) {
