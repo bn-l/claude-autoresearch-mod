@@ -1,6 +1,6 @@
 {
   "name": "autoresearch",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Autonomous experiment loop for Claude Code: run, measure, keep or discard. A port of pi-autoresearch.",
   "author": { "name": "bn-l" },
   "license": "MIT",
