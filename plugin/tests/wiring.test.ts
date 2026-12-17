@@ -73,6 +73,19 @@ describe('/autoresearch', () => {
     expect(w.submittedAsUser).toEqual([true])
   })
 
+  test('/autoresearch-resume sends the resume as the person, after the command returns (I21)', async ($, on) => {
+    const w = world(on, { files: { '/work/.auto/log.jsonl': logWithBaseline() } })
+    await $.session.start(SESSION)
+    expect(w.toasts).toContain('Autoresearch is on: 1 run logged. /autoresearch-resume carries the loop on')
+
+    await $.command.run({ command: 'autoresearch-resume', args: '', ...TYPED })
+    expect(w.submitted).toEqual([])
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(1)
+    expect(w.submitted[0]).toStartWith('Carry on the autoresearch loop. Its files are in /work.')
+    expect(w.submittedAsUser).toEqual([true])
+  })
+
   test('off turns the tools away again', async ($, on) => {
     const w = world(on, { files: { '/work/.auto/log.jsonl': logWithBaseline() } })
     await $.session.start(SESSION)
@@ -80,6 +93,8 @@ describe('/autoresearch', () => {
     await $.command.run({ command: 'autoresearch', args: 'off', ...TYPED })
     const answer = await $.tool.call({ tool: tool('log_experiment'), commit: 'abc', metric: 1, status: 'keep', description: 'x' })
     expect(answer.deny).toStartWith('autoresearch mode is off')
+    // The start's own toast went out just before: OFF waits out the host's 2 s gap (F7).
+    await w.clock.advance(2100)
     expect(w.toasts).toContain('Autoresearch mode OFF')
   })
 
@@ -98,7 +113,7 @@ describe('/autoresearch', () => {
     const shown = w.toasts.slice(before).join(' · ')
     expect(w.toasts.length - before).toBe(burst.length + 1)
     expect(shown).toBe(
-      "Autoresearch already active — use '/autoresearch off' to stop first · Autoresearch mode OFF · Autoresearch mode is not active",
+      'Autoresearch is already on. /autoresearch-resume carries the loop on; /autoresearch off stops it · Autoresearch mode OFF · Autoresearch mode is not active',
     )
   })
 })

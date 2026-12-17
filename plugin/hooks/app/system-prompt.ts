@@ -8,13 +8,21 @@
 // as (F1).
 
 import { addendumText, toolSectionsText } from "../upstream/experiment-core.ts";
-import { resolveWorkDir, sessionFilesOf, type Ctx } from "./context.ts";
+import { canonicalPath, resolveWorkDir, sessionFilesOf, type Ctx } from "./context.ts";
+
+/**
+ * Not in upstream (I20): the note that the loop's folder isn't the one the session started
+ * in (a worktree, say). It is compared with the session's start, which a shell `cd`
+ * doesn't move, so the section stays the same as the model moves about.
+ */
+export const folderNote = (workDir: string): string =>
+  `The loop's folder is ${workDir}, not the folder this session started in. Its session files are there, run_experiment runs there, and keep and discard commit and revert there: make your changes and run your commands in that folder.`;
 
 export async function computeAddendum(ctx: Ctx): Promise<string | null> {
   if (!ctx.runtime.autoresearchMode) return null;
 
-  const cwd = await ctx.host.sessionCwd();
-  const workDir = await resolveWorkDir(ctx.host, cwd);
+  // The folder as last looked up (I20); every prompt looks it up again first.
+  const workDir = ctx.folder?.workDir ?? (await resolveWorkDir(ctx.host, await ctx.host.sessionCwd()));
   const files = await sessionFilesOf(ctx.host, workDir);
   const mdPath = files.path("prompt");
   const ideasPath = files.path("ideas");
@@ -27,6 +35,8 @@ export async function computeAddendum(ctx: Ctx): Promise<string | null> {
     hasChecks: files.exists(checksPath),
     hasIdeas: files.exists(ideasPath),
   });
+  const root = await canonicalPath(ctx.host, await ctx.host.sessionRoot());
+  if (workDir !== root) text += `\n\n${folderNote(workDir)}`;
   if (ctx.toolNames) text += toolSectionsText(ctx.toolNames);
   return text;
 }

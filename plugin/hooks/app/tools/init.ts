@@ -8,8 +8,8 @@ import {
   validateWorkDir,
   workDirErrorText,
 } from "../../upstream/experiment-core.ts";
-import { publish, readConfig, resolveWorkDir, sessionFilesOf, type Ctx } from "../context.ts";
-import { readLastRun, recordAutoresearchActivation, setAutoresearchMode, updateWidget } from "../activation.ts";
+import { publish, readConfig, sessionFilesOf, type Ctx } from "../context.ts";
+import { loopFolder, readLastRun, recordAutoresearchActivation, setAutoresearchMode, updateWidget } from "../activation.ts";
 import { fireHook } from "../iteration-hooks.ts";
 import { broadcastDashboardUpdate } from "../export.ts";
 import type { ToolAnswer } from "./answer.ts";
@@ -24,11 +24,11 @@ export interface InitParams {
 export async function executeInit(ctx: Ctx, params: InitParams): Promise<ToolAnswer> {
   const host = ctx.host;
   const runtime = ctx.runtime;
+  // I20: the loop's folder stands for upstream's ctx.cwd; looked up first, as it may read the state again.
+  const { dir: cwd, workDir } = await loopFolder(ctx);
   const state = runtime.state;
-  const cwd = await host.sessionCwd();
 
   // Validate working directory exists
-  const workDir = await resolveWorkDir(host, cwd);
   const workDirError = validateWorkDir(cwd, workDir, await host.kind(workDir));
   if (workDirError) {
     return { result: workDirErrorText(workDirError) };

@@ -56,7 +56,10 @@ export type AutoresearchLoop = {
   toolNames: AutoresearchToolNames | null
   questionWait: AutoresearchQuestionWait | null
   limitWait: AutoresearchLimitWait | null
+  folder?: AutoresearchFolder | null
 }
+
+export type AutoresearchFolder = { dir: string; workDir: string }
 
 export type AutoresearchQuestionWait = { until: number; minutes: number }
 

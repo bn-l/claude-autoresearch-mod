@@ -80,6 +80,8 @@ export function world(on: On, init: WorldInit = {}): World {
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: init.sessionId ?? 'session-1' }))
   on('session.cwd', () => ({ value: w.cwd }))
+  // Where the session started: a test moving `w.cwd` (the shell's `cd`) leaves it.
+  on('session.root', () => ({ value: init.cwd ?? '/work' }))
   on('session.surfaces', () => ({ value: init.surfaces ?? ['terminal'] }))
   on('session.usage', () => ({
     value: { startedAt: 0, context: { window: 200_000, percent: w.contextPercent }, rateLimits: [] },

@@ -7,7 +7,8 @@
 // that never separate a tool call from its result, and capped in size.
 
 import { autoresearchSummaryPathsFor, buildAutoresearchCompactionSummary } from "../upstream/compaction-core.ts";
-import { resolveWorkDir, sessionFilesOf, type Ctx } from "./context.ts";
+import { sessionFilesOf, type Ctx } from "./context.ts";
+import { loopFolder } from "./activation.ts";
 import { afterCompaction, pausePendingResume } from "./resume.ts";
 
 /** One message as `session.compact` hands it (SessionMessage). */
@@ -102,7 +103,7 @@ export async function compactionAnswer(ctx: Ctx, e: CompactInput): Promise<Compa
   pausePendingResume(ctx);
 
   const host = ctx.host;
-  const workDir = await resolveWorkDir(host, await host.sessionCwd());
+  const { workDir } = await loopFolder(ctx);
   const files = await sessionFilesOf(host, workDir);
   const paths = autoresearchSummaryPathsFor(workDir, files.exists);
   const summary = buildAutoresearchCompactionSummary(paths, {

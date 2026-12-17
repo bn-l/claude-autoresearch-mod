@@ -63,6 +63,10 @@ function open(cwd: string, options: SessionOptions = {}): Session {
   return session;
 }
 
+/** The activation decisions in the store (the loop's folder is kept beside them, I20). */
+const activations = (session: Session) =>
+  [...session.host.store.entries()].filter(([key]) => key.startsWith("activation:")).map(([, value]) => value);
+
 /** The store as a previous `/autoresearch` in this session left it. */
 function recorded(sessionId: string, workDir: string, active: boolean): Map<string, unknown> {
   return new Map([[`activation:${sessionId}:${workDir}`, { version: 1, workDir, active }]]);
@@ -149,7 +153,7 @@ describe("/autoresearch", () => {
     const session = await open(cwd).start();
     await session.command("off");
     assert.equal(session.app.isModeOn(), false);
-    assert.deepEqual([...session.host.store.values()], [{ version: 1, workDir: await fsp.realpath(cwd), active: false }]);
+    assert.deepEqual(activations(session), [{ version: 1, workDir: await fsp.realpath(cwd), active: false }]);
     assert.deepEqual(session.host.notices.at(-1), { text: "Autoresearch mode OFF", level: "info" });
   });
 
@@ -166,10 +170,11 @@ describe("/autoresearch", () => {
   test("dashboard explains that the fullscreen view needs a terminal", async () => {
     const cwd = await sameCwd();
     const session = await open(cwd, { terminal: false }).start();
+    const before = session.host.notices.length;
     const outcome = await session.command("dashboard");
     assert.equal(outcome.openDashboard, undefined);
-    assert.equal(session.host.notices.length, 1);
-    assert.match(session.host.notices[0]!.text, /only available in TUI mode/i);
+    assert.equal(session.host.notices.length, before + 1);
+    assert.match(session.host.notices.at(-1)!.text, /only available in TUI mode/i);
   });
 
   test("dashboard opens once there are runs, and says why not otherwise", async () => {
@@ -188,14 +193,15 @@ describe("/autoresearch", () => {
     await session.command("clear");
     assert.equal(session.app.isModeOn(), false);
     assert.equal(existsSync(nodePath.join(cwd, ".auto", "log.jsonl")), false);
-    assert.deepEqual([...session.host.store.values()], [{ version: 1, workDir: await fsp.realpath(cwd), active: false }]);
+    assert.deepEqual(activations(session), [{ version: 1, workDir: await fsp.realpath(cwd), active: false }]);
     assert.match(session.host.notices.at(-1)!.text, /^Deleted \.auto\/log\.jsonl and turned autoresearch mode OFF$/);
   });
 
   test("with no arguments it prints the help", async () => {
     const session = await open(await tempDir()).start();
     await session.command("");
-    assert.match(session.host.notices[0]!.text, /^Usage: \/autoresearch \[off\|clear\|web\|export\|dashboard\|<text>\]/);
+    assert.match(session.host.notices[0]!.text, /^Usage: \/autoresearch \[resume\|off\|clear\|web\|export\|dashboard\|<text>\]/);
+    assert.match(session.host.notices[0]!.text, /^resume \(or \/autoresearch-resume\) carries on this session's loop/m);
     assert.match(session.host.notices[0]!.text, /^web \(or export\) opens a local live dashboard/m);
   });
 });

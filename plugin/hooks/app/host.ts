@@ -60,6 +60,17 @@ export interface LoopState {
   questionWait: QuestionWait | null;
   /** The pending resume waits for a usage limit to reset (I13). */
   limitWait: LimitWait | null;
+  /** The loop's folder (I20); absent in a loop state kept by an earlier version. */
+  folder?: LoopFolder | null;
+}
+
+/**
+ * The loop's folder (I20), both paths canonical: `dir` holds the config
+ * (`.auto/config.json`), `workDir` the session files (`dir` unless the config redirects it).
+ */
+export interface LoopFolder {
+  dir: string;
+  workDir: string;
 }
 
 /** A resume held back for the person's reply: until when (ms since the epoch), and for how long. */
@@ -119,7 +130,10 @@ export interface Host {
   readonly pluginRoot: string;
 
   // -- session ---------------------------------------------------------------
+  /** Where the session's shell is now: it follows the model's `cd`. */
   sessionCwd(): Promise<string>;
+  /** Where the session started (or `/cd` took it); a shell `cd` doesn't move it. */
+  sessionRoot(): Promise<string>;
   sessionId(): Promise<string>;
   /** Whether a terminal draws this session (the fullscreen dashboard's precondition). */
   hasTerminal(): Promise<boolean>;

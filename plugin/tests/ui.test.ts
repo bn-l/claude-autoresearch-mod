@@ -17,6 +17,7 @@ const TYPED = { origin: { kind: 'composer' as const }, presentation: { isFullscr
 
 const BAND = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 12,
   bodyColumns: 100,
@@ -58,6 +59,19 @@ describe('the band above the prompt', () => {
       await band.unmount()
     })
   }
+
+  test('says the mode is on while nothing is logged yet (I22)', async ($, on) => {
+    const config = JSON.stringify({ type: 'config', name: 'sort speed', metricName: 'total_ms', metricUnit: 'ms', bestDirection: 'lower' })
+    const w = world(on, { files: { '/work/.auto/log.jsonl': `${config}\n` } })
+    on('ui.render', () => ({ type: 'engine', ref: 0 }))
+    await $.session.start(SESSION)
+    await w.clock.settle()
+
+    const band = await $.ui.mount({ plugin: 'autoresearch', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect((await band.find({ text: /autoresearch on/ }))?.text).toBeDefined()
+    expect((await band.find({ text: /no runs logged yet/ }))?.text).toBeDefined()
+    await band.unmount()
+  })
 
   test('stays out of the way while the mode is off', async ($, on) => {
     const w = world(on)

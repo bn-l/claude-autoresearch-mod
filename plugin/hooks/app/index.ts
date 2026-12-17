@@ -4,7 +4,7 @@
 
 import type { Host } from "./host.ts";
 import { createCtx, publish, type Ctx, type Options } from "./context.ts";
-import { reconstructState, restoreAfterReload } from "./activation.ts";
+import { loopFolder, noteLoopAtStart, reconstructState, restoreAfterReload } from "./activation.ts";
 import {
   forgetSavedResume,
   onForeignPrompt,
@@ -17,7 +17,7 @@ import {
 import { refuseSubagent, spawnDecision, type SpawnDecision, type SpawnFacts } from "./agents.ts";
 import { remindStash } from "./stash.ts";
 import { addendumSection, refreshAddendum } from "./system-prompt.ts";
-import { runAutoresearchCommand, openFullscreenDashboard, turnAutoresearchOff, type CommandOutcome } from "./command.ts";
+import { resumeLoop, runAutoresearchCommand, openFullscreenDashboard, turnAutoresearchOff, type CommandOutcome } from "./command.ts";
 import { exportDashboard, stopDashboardServer } from "./export.ts";
 import { compactionAnswer, type CompactAnswer, type CompactInput } from "./compaction.ts";
 import { executeInit, type InitParams } from "./tools/init.ts";
@@ -84,6 +84,8 @@ export interface App {
   dashboardCommand(): Promise<CommandOutcome>;
   exportCommand(): Promise<void>;
   offCommand(): Promise<void>;
+  /** `/autoresearch-resume` (I21): carries this session's loop on, in its folder. */
+  resumeCommand(): Promise<void>;
   compact(e: CompactInput): Promise<CompactAnswer | null>;
 }
 
@@ -100,9 +102,13 @@ export function createApp(host: Host, options: Options): App {
         await restoreAfterReload(ctx, loop);
       } else {
         // A new process: a loop it was running when it died carries on (I12); otherwise
-        // changes an earlier loop stashed are still there, and the person is told (I19).
+        // changes an earlier loop stashed are still there, and the person is told (I19),
+        // as they are where the loop is and how to carry it on (I21).
         await reconstructState(ctx);
-        if (!(await restoreSavedResume(ctx))) await remindStash(ctx);
+        if (!(await restoreSavedResume(ctx))) {
+          await remindStash(ctx);
+          await noteLoopAtStart(ctx);
+        }
       }
     },
 
@@ -115,7 +121,10 @@ export function createApp(host: Host, options: Options): App {
       ctx.savedResume = null;
       ctx.stashReminded = false;
       await reconstructState(ctx);
-      if (!(await restoreSavedResume(ctx))) await remindStash(ctx);
+      if (!(await restoreSavedResume(ctx))) {
+        await remindStash(ctx);
+        await noteLoopAtStart(ctx);
+      }
     },
 
     async sessionEnd(reason) {
@@ -141,6 +150,8 @@ export function createApp(host: Host, options: Options): App {
     },
 
     async promptSubmitted() {
+      // The shell may have moved since the last prompt (I20).
+      await loopFolder(ctx).catch(() => undefined);
       await refreshAddendum(ctx);
     },
 
@@ -183,6 +194,10 @@ export function createApp(host: Host, options: Options): App {
 
     offCommand() {
       return turnAutoresearchOff(ctx);
+    },
+
+    resumeCommand() {
+      return resumeLoop(ctx);
     },
 
     compact(e) {

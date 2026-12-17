@@ -27,8 +27,8 @@ import {
   type RunDetails,
 } from "../../upstream/experiment-core.ts";
 import type { Host } from "../host.ts";
-import { publish, resolveWorkDir, sessionFilesOf, type Ctx } from "../context.ts";
-import { updateWidget } from "../activation.ts";
+import { publish, sessionFilesOf, type Ctx } from "../context.ts";
+import { loopFolder, updateWidget } from "../activation.ts";
 import type { ToolAnswer } from "./answer.ts";
 
 export interface RunParams {
@@ -92,11 +92,11 @@ export async function executeRun(
 ): Promise<ToolAnswer> {
   const host = ctx.host;
   const runtime = ctx.runtime;
+  // I20: the loop's folder stands for upstream's ctx.cwd; looked up first, as it may read the state again.
+  const { dir: cwd, workDir } = await loopFolder(ctx);
   const state = runtime.state;
-  const cwd = await host.sessionCwd();
 
   // Validate working directory exists
-  const workDir = await resolveWorkDir(host, cwd);
   const workDirError = validateWorkDir(cwd, workDir, await host.kind(workDir));
   if (workDirError) {
     return { result: workDirErrorText(workDirError) };

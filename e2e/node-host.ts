@@ -47,7 +47,10 @@ const STATE_LIMIT_CHARS = 4 * 1024 * 1024;
 const HOOKS_OFF = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null" };
 
 export interface NodeHostOptions {
+  /** Where the session's shell is; set `host.cwd` later to model the model's `cd`. */
   cwd: string;
+  /** Where the session started, which a `cd` doesn't move (default: `cwd`). */
+  root?: string;
   sessionId?: string;
   terminal?: boolean;
   /** Multiplies every `after`/`every` delay: the resume window in tests is short. */
@@ -66,6 +69,7 @@ export interface NodeHostOptions {
 export class NodeHost implements Host {
   readonly pluginRoot = PLUGIN_ROOT;
   cwd: string;
+  root: string;
   sessionIdValue: string;
   terminal: boolean;
   timeScale: number;
@@ -106,6 +110,7 @@ export class NodeHost implements Host {
 
   constructor(options: NodeHostOptions) {
     this.cwd = options.cwd;
+    this.root = options.root ?? options.cwd;
     this.sessionIdValue = options.sessionId ?? "session-1";
     this.terminal = options.terminal ?? true;
     this.timeScale = options.timeScale ?? 1;
@@ -162,6 +167,9 @@ export class NodeHost implements Host {
 
   async sessionCwd(): Promise<string> {
     return this.cwd;
+  }
+  async sessionRoot(): Promise<string> {
+    return this.root;
   }
   async sessionId(): Promise<string> {
     return this.sessionIdValue;
@@ -535,6 +543,11 @@ export class Session {
   /** `/autoresearch <args>`, as typed. */
   command(args: string) {
     return this.app.command(args);
+  }
+
+  /** A prompt reaching the model (any origin), as the prompt.submit hook sees it. */
+  prompt(): Promise<void> {
+    return this.app.promptSubmitted();
   }
 
   /** session.end; `other` (the default) is how a crash or a restart ends it. */

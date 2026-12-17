@@ -13,7 +13,7 @@ import {
   type ExperimentState,
 } from "../upstream/experiment-core.ts";
 import type { HookStage } from "../upstream/hooks-core.ts";
-import type { Cancel, Host, LimitWait, LoopState, QuestionWait, SavedResume, View } from "./host.ts";
+import type { Cancel, Host, LimitWait, LoopFolder, LoopState, QuestionWait, SavedResume, View } from "./host.ts";
 
 export interface Options {
   /** userConfig `compactAtPercent`: compact between iterations at this context fill (0: off). */
@@ -95,6 +95,12 @@ export interface Ctx {
    * (I10): the next `/autoresearch` starts, with it unless it gives a goal of its own.
    */
   pendingStart: string | null;
+  /** The loop's folder (I20): where `runtime.state` was read from. Null until the session starts. */
+  folder: LoopFolder | null;
+  /** The folder as last kept in the store for this session, so an unchanged one isn't written again. */
+  folderSaved: string | null;
+  /** The folder lookup in progress: lookups run one at a time, as one may read the experiment again. */
+  folderLookup: Promise<unknown>;
 }
 
 export function createSessionRuntime(): AutoresearchRuntime {
@@ -134,6 +140,9 @@ export function createCtx(host: Host, options: Options): Ctx {
     stashNoted: false,
     stashReminded: false,
     pendingStart: null,
+    folder: null,
+    folderSaved: null,
+    folderLookup: Promise.resolve(),
   };
 }
 
@@ -154,6 +163,7 @@ export function loopStateOf(ctx: Ctx): LoopState {
     toolNames: ctx.toolNames,
     questionWait: ctx.questionWait,
     limitWait: ctx.limitWait,
+    folder: ctx.folder,
   };
 }
 

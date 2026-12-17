@@ -15,19 +15,23 @@ import {
   NOTICES,
   autoresearchHelp,
   buildSessionSnapshot,
+  composeResumeMessage,
   createExperimentState,
   expandSkillCommand,
   rulesKickoff,
   skillKickoffCommand,
 } from "../upstream/experiment-core.ts";
-import { publish, resolveWorkDir, type Ctx } from "./context.ts";
+import { canonicalPath, publish, type Ctx } from "./context.ts";
 import {
+  folderSummary,
   hasAutoresearchRules,
+  loopFolder,
   readLastRun,
   recordAutoresearchActivation,
   setAutoresearchMode,
   updateWidget,
 } from "./activation.ts";
+import { folderLabel, hasSessionAt } from "./folder.ts";
 import { cancelPendingResume, saveLoopInFlight } from "./resume.ts";
 import { offerUnstash, rememberStash, remindStash } from "./stash.ts";
 import { exportDashboard, stopDashboardServer } from "./export.ts";
@@ -76,7 +80,7 @@ export async function turnAutoresearchOff(ctx: Ctx): Promise<void> {
   const runtime = ctx.runtime;
   const wasRunning = ctx.turn.busy;
   const turnId = ctx.turn.turnId;
-  const workDir = await resolveWorkDir(ctx.host, await ctx.host.sessionCwd());
+  const { workDir } = await loopFolder(ctx);
 
   await recordAutoresearchActivation(ctx, workDir, false);
   await setAutoresearchMode(ctx, false);
@@ -105,6 +109,7 @@ async function skillKickoff(ctx: Ctx, trimmedArgs: string): Promise<string> {
 
 /** `/autoresearch`'s arguments, as the prompt box offers them. */
 const ARGUMENTS: readonly (readonly [string, string])[] = [
+  ["resume", "Carry on this session's loop, in the folder it ran in"],
   ["off", "Turn autoresearch mode off"],
   ["clear", "Delete the session log and turn the mode off"],
   ["web", "Open the live dashboard in your browser"],
@@ -148,6 +153,50 @@ const sendWhenReady = (ctx: Ctx, message: string): void => {
   ctx.host.after(0, () => ctx.host.submit(message));
 };
 
+/** Not upstream's "already active" (I21): it says how to carry the loop on, not only how to stop it. */
+export const ALREADY_ON = "Autoresearch is already on. /autoresearch-resume carries the loop on; /autoresearch off stops it";
+
+export const nothingToResume = (where: string | null): string =>
+  `Nothing to resume: no autoresearch session ${where ? `in ${where}` : "here"}. Start one with /autoresearch <goal>`;
+
+/** The first lines of the resume `/autoresearch-resume` sends (I21). */
+export function resumeLead(workDir: string, elsewhere: boolean): string {
+  const where = elsewhere
+    ? `Its files are in ${workDir}, not the folder this session started in: run commands and edit files there.`
+    : `Its files are in ${workDir}.`;
+  return `Carry on the autoresearch loop. ${where} If the last iteration was not logged, finish it first (log or revert it).`;
+}
+
+/**
+ * Not in upstream (I21): `/autoresearch-resume` carries this session's loop on, in the
+ * folder it ran in (I20), whatever folder the session is in now. It turns the mode on if
+ * it is off and sends the resume; the uncommitted-changes question is not asked, since
+ * what is uncommitted mid-loop is the loop's own iteration.
+ */
+export async function resumeLoop(ctx: Ctx): Promise<void> {
+  const host = ctx.host;
+  const runtime = ctx.runtime;
+  ctx.pendingStart = null;
+  const folder = await loopFolder(ctx);
+  const root = await canonicalPath(host, await host.sessionRoot());
+  if (!(await hasSessionAt(host, folder.dir)) && !(await hasSessionAt(host, folder.workDir))) {
+    host.notify(nothingToResume(folderLabel(folder.workDir, root)), "info");
+    return;
+  }
+  if (!runtime.autoresearchMode) {
+    await recordAutoresearchActivation(ctx, folder.workDir, true);
+    await setAutoresearchMode(ctx, true);
+  }
+  runtime.autoResumeTurns = 0;
+  // This resume stands for any pending one, so the loop gets one prompt, not two.
+  cancelPendingResume(ctx);
+  ctx.paused = false;
+  host.notify(`Resuming the loop: ${await folderSummary(ctx, folder)}`, "info");
+  sendWhenReady(ctx, `${resumeLead(folder.workDir, folder.workDir !== root)}\n\n${composeResumeMessage()}`);
+  saveLoopInFlight(ctx);
+  publish(ctx, ["loop"]);
+}
+
 export async function runAutoresearchCommand(ctx: Ctx, args: string): Promise<CommandOutcome> {
   const host = ctx.host;
   const runtime = ctx.runtime;
@@ -166,6 +215,11 @@ export async function runAutoresearchCommand(ctx: Ctx, args: string): Promise<Co
     return {};
   }
 
+  if (command === "resume") {
+    await resumeLoop(ctx);
+    return {};
+  }
+
   // `web` is this port's name for it (D13); `export` is upstream's.
   if (command === "export" || command === "web") {
     await exportDashboard(ctx);
@@ -178,7 +232,7 @@ export async function runAutoresearchCommand(ctx: Ctx, args: string): Promise<Co
 
   if (command === "clear") {
     ctx.pendingStart = null;
-    const workDir = await resolveWorkDir(host, await host.sessionCwd());
+    const { workDir } = await loopFolder(ctx);
     const jsonlPaths = sessionFileCandidates(workDir, "log");
     if (!(await confirmClear(ctx, workDir, Object.values(jsonlPaths)))) {
       host.notify(CLEAR_KEPT, "info");
@@ -224,13 +278,13 @@ export async function runAutoresearchCommand(ctx: Ctx, args: string): Promise<Co
   }
 
   if (runtime.autoresearchMode) {
-    host.notify(NOTICES.alreadyActive, "info");
+    host.notify(ALREADY_ON, "info");
     return {};
   }
 
   // I19: changes an earlier loop stashed are still there; say so before starting another.
   await remindStash(ctx);
-  const workDir = await resolveWorkDir(host, await host.sessionCwd());
+  const { workDir } = await loopFolder(ctx);
   // Not in upstream (I10): over uncommitted changes, say what they are and what may happen
   // to them, and ask what to do: stash them and start, start anyway, or don't start. Where
   // no one can be asked (`-p`, the SDK), list them and start only when run again.

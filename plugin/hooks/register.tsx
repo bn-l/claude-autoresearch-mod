@@ -18,7 +18,8 @@ import { argumentSuggestions, createApp, toolNameOf, type App, type CompactMessa
 import type { Host, NoticeLevel, Spawned, SpawnEnd, ToolDetails, View } from './app/host.ts'
 import type { Options } from './app/context.ts'
 import { createExperimentState, dashboardHintVariants, clamp, type ExperimentState } from './upstream/experiment-core.ts'
-import { widgetLines, widgetRunningLine } from './upstream/dashboard-lines.ts'
+import { widgetIdleLine, widgetLines, widgetRunningLine } from './upstream/dashboard-lines.ts'
+import { folderLabel } from './app/folder.ts'
 import {
   renderInitCall,
   renderInitResult,
@@ -158,6 +159,7 @@ function hostOf($: EngineInterface): Host {
     pluginRoot: $.plugin.root,
 
     sessionCwd: () => $.session.cwd(),
+    sessionRoot: () => $.session.root(),
     sessionId: () => $.session.id(),
     hasTerminal: async () => (await $.session.surfaces()).includes('terminal'),
     tmpDir: async () => ((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/+$/, '') || '/tmp',
@@ -359,7 +361,8 @@ export const register: Register = (on, options) => {
   // -------------------------------------------------------------------------
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'autoresearch', description: COMMAND_DESCRIPTION, argumentHint: '[off|clear|web|export|dashboard|<text>]', immediate: true })
+    await $.command.register({ name: 'autoresearch', description: COMMAND_DESCRIPTION, argumentHint: '[resume|off|clear|web|export|dashboard|<text>]', immediate: true })
+    await $.command.register({ name: 'autoresearch-resume', description: "Carry on this session's autoresearch loop, in the folder it ran in", immediate: true })
     await $.command.register({ name: 'autoresearch-dashboard', description: 'Fullscreen autoresearch dashboard', immediate: true })
     await $.command.register({ name: 'autoresearch-export', description: 'Open the autoresearch browser dashboard', immediate: true })
     await $.command.register({ name: 'autoresearch-off', description: 'Turn autoresearch mode off', immediate: true })
@@ -508,6 +511,11 @@ export const register: Register = (on, options) => {
     return commandAnswer(() => current.offCommand())
   })
 
+  on('command.run', { command: 'autoresearch-resume' }, async $ => {
+    const current = await ready($)
+    return commandAnswer(() => current.resumeCommand())
+  })
+
   // -------------------------------------------------------------------------
   // Compaction (§4.10)
   // -------------------------------------------------------------------------
@@ -531,8 +539,13 @@ export const register: Register = (on, options) => {
     let lines: string[]
     if (state.results.length === 0) {
       const running = await read($, runningAtom)
-      if (!running) return next(e)
-      lines = [widgetRunningLine(state, running, width, markerTheme)]
+      if (running) lines = [widgetRunningLine(state, running, width, markerTheme)]
+      else {
+        // I22: the mode is on with nothing logged yet; upstream drew nothing, so it looked off.
+        const folder = ((await $.state.get(LOOP)).value as AutoresearchLoop | null | undefined)?.folder
+        const where = folder ? folderLabel(folder.workDir, await $.session.root()) : null
+        lines = [widgetIdleLine(state, where, width, markerTheme)]
+      }
     } else {
       lines = widgetLines(state, width, markerTheme, dashboardHintVariants())
     }

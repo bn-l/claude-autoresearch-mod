@@ -403,6 +403,28 @@ export function widgetRunningLine(
   return runningLine;
 }
 
+/**
+ * Not in upstream (I22): the widget while the mode is on with nothing logged or running.
+ * Upstream hid the widget then, so a session that came back on looked off. `where` names
+ * the loop's folder when it isn't the session's own.
+ */
+export function widgetIdleLine(
+  state: Pick<ExperimentState, "name">,
+  where: string | null,
+  width: number,
+  theme: Theme,
+): string {
+  return joinPartsToWidth(
+    [
+      theme.fg("accent", "🔬"),
+      theme.fg("muted", " autoresearch on"),
+      state.name ? theme.fg("dim", ` │ ${state.name}`) : "",
+      theme.fg("dim", ` │ no runs logged yet${where ? ` in ${where}` : ""}`),
+    ],
+    Math.max(1, width),
+  );
+}
+
 // ported from pi-autoresearch@939ede8 index.ts:1437-1463: the widget with results
 export function widgetLines(
   state: ExperimentState,

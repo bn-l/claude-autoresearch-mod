@@ -10,6 +10,7 @@
 //   is a `$.store` value keyed by session id and canonical workDir; the latest wins.
 // - updateWidget becomes publish: the band, pane and rows draw from `$.state`.
 // - F14: upstream's fallback that rebuilds state from pre-JSONL session history is gone.
+// - I20: state is read from the loop's folder (folder.ts), not the cwd, which moves.
 
 import {
   computeConfidence,
@@ -22,16 +23,24 @@ import {
 import { isAutoresearchRunEntry, parseJsonlEntry, reconstructJsonlState } from "../upstream/jsonl.ts";
 import { TOOL_SCHEMAS } from "../upstream/schemas.ts";
 import { TOOLS } from "../upstream/experiment-core.ts";
-import type { LoopState } from "./host.ts";
+import type { LoopFolder, LoopState } from "./host.ts";
 import { uncommittedChanges, uncommittedWarning } from "./uncommitted.ts";
 import {
   canonicalPath,
   publish,
   readConfig,
-  resolveWorkDir,
   sessionFilesOf,
   type Ctx,
 } from "./context.ts";
+import {
+  folderAt,
+  folderLabel,
+  hasLogIn,
+  hasSessionAt,
+  rememberFolder,
+  rememberedFolder,
+  sessionFolderAbove,
+} from "./folder.ts";
 import { cancelPendingResume, loadSavedResume, reschedulePendingResume } from "./resume.ts";
 import { refreshAddendum } from "./system-prompt.ts";
 
@@ -67,6 +76,8 @@ export const setAutoresearchMode = async (ctx: Ctx, enabled: boolean): Promise<v
     }
   }
   if (changed) ctx.host.invalidate("tool.describe");
+  // I20: a session that turns the mode on remembers where, for its next process.
+  if (enabled) await rememberFolder(ctx);
   await refreshAddendum(ctx);
   publish(ctx, ["mode", "loop"]);
 };
@@ -105,10 +116,106 @@ export async function recordedActivationDecision(ctx: Ctx, workDir: string): Pro
 }
 
 export const hasAutoresearchRules = async (ctx: Ctx): Promise<boolean> => {
-  const workDir = await resolveWorkDir(ctx.host, await ctx.host.sessionCwd());
+  const { workDir } = await loopFolder(ctx);
   const files = await sessionFilesOf(ctx.host, workDir);
   return ctx.host.exists(files.path("prompt"));
 };
+
+// ---------------------------------------------------------------------------
+// I20: the loop's folder
+// ---------------------------------------------------------------------------
+
+/** This session's activation records from before folders were kept: the latest on one with a log. */
+async function activeFolderOf(ctx: Ctx): Promise<LoopFolder | null> {
+  const prefix = `${ACTIVATION_KEY_PREFIX}${ctx.sessionId}:`;
+  const keys = (await ctx.host.storeKeys().catch(() => [] as string[])).filter((key) => key.startsWith(prefix));
+  for (const key of keys.reverse()) {
+    const data = (await ctx.host.storeGet(key).catch(() => undefined)) as { workDir?: unknown; active?: unknown } | undefined;
+    if (data?.active !== true || typeof data.workDir !== "string") continue;
+    if (await hasLogIn(ctx.host, data.workDir)) return folderAt(ctx.host, data.workDir);
+  }
+  return null;
+}
+
+/**
+ * The folder a session starts in: where its loop last ran (a resume or a restart starts
+ * back where Claude Code was launched, not where the loop was), else the nearest one with
+ * a session above the cwd, else where the session started.
+ */
+async function startingFolder(ctx: Ctx): Promise<LoopFolder> {
+  const host = ctx.host;
+  const remembered = await rememberedFolder(ctx);
+  if (remembered && (await hasSessionAt(host, remembered.dir))) return folderAt(host, remembered.dir);
+  const found = await sessionFolderAbove(host, await host.sessionCwd());
+  if (found) return folderAt(host, found);
+  return (await activeFolderOf(ctx)) ?? folderAt(host, await host.sessionRoot());
+}
+
+/** Reads the experiment from `folder`, which becomes the loop's. */
+async function loadFolder(ctx: Ctx, folder: LoopFolder): Promise<{ hasPersistedLog: boolean }> {
+  ctx.folder = folder;
+  const { state, hasPersistedLog } = await loadExperimentState(ctx, folder.workDir);
+  state.maxExperiments = readMaxExperiments(await readConfig(ctx.host, folder.dir));
+  ctx.runtime.state = state;
+  return { hasPersistedLog };
+}
+
+/** `N runs logged[ in <folder>]`, as the notices say it; the folder only when it isn't the session's. */
+export async function folderSummary(ctx: Ctx, folder: LoopFolder): Promise<string> {
+  const runs = ctx.runtime.state.results.length;
+  const where = folderLabel(folder.workDir, await canonicalPath(ctx.host, await ctx.host.sessionRoot()));
+  return `${runs} run${runs === 1 ? "" : "s"} logged${where ? ` in ${where}` : ""}`;
+}
+
+async function followFolder(ctx: Ctx): Promise<LoopFolder> {
+  const host = ctx.host;
+  const current = ctx.folder;
+  if (!current) {
+    await loadFolder(ctx, await startingFolder(ctx));
+    updateWidget(ctx);
+    return ctx.folder!;
+  }
+  const found = await sessionFolderAbove(host, await host.sessionCwd());
+  if (found === null) return current;
+  const dir = await canonicalPath(host, found);
+  if (dir === current.dir || dir === current.workDir) return current;
+  // A run's log lands where the run was, and a loop with logged runs stays with them:
+  // the model running commands in another session's folder doesn't move it.
+  if (ctx.runtime.runningExperiment) return current;
+  if (ctx.runtime.autoresearchMode && (await hasLogIn(host, current.workDir))) return current;
+
+  const folder = await folderAt(host, dir);
+  await loadFolder(ctx, folder);
+  if (ctx.runtime.autoresearchMode) {
+    await recordAutoresearchActivation(ctx, folder.workDir, true);
+    await rememberFolder(ctx);
+    host.notify(`Following the loop: ${await folderSummary(ctx, folder)}`, "info");
+  }
+  await refreshAddendum(ctx);
+  updateWidget(ctx);
+  return folder;
+}
+
+/**
+ * The loop's folder, looked up again for where the shell is now. It moves only to a
+ * folder that holds a session, and not away from logged runs while the mode is on;
+ * when it moves, the experiment is read from it. One lookup at a time.
+ */
+export function loopFolder(ctx: Ctx): Promise<LoopFolder> {
+  const lookup = ctx.folderLookup.then(() => followFolder(ctx));
+  ctx.folderLookup = lookup.catch(() => undefined);
+  return lookup;
+}
+
+/**
+ * A session that came back on and isn't carried on by itself: say where its loop is and
+ * how to carry it on. `/autoresearch <goal>` would only say it is already on.
+ */
+export async function noteLoopAtStart(ctx: Ctx): Promise<void> {
+  const folder = ctx.folder;
+  if (!folder || !ctx.runtime.autoresearchMode || ctx.runtime.state.results.length === 0) return;
+  ctx.host.notify(`Autoresearch is on: ${await folderSummary(ctx, folder)}. /autoresearch-resume carries the loop on`, "info");
+}
 
 const readJsonlLines = async (ctx: Ctx, workDir: string): Promise<string[]> => {
   const files = await sessionFilesOf(ctx.host, workDir);
@@ -171,15 +278,11 @@ export const reconstructState = async (ctx: Ctx): Promise<void> => {
   runtime.autoResumeTurns = 0;
   runtime.state = createExperimentState();
 
-  // Resolve effective working directory (config stays in ctx.cwd, files in workDir)
-  const cwd = await ctx.host.sessionCwd();
-  const workDir = await resolveWorkDir(ctx.host, cwd);
-
-  const { state, hasPersistedLog } = await loadExperimentState(ctx, workDir);
-  runtime.state = state;
-
-  // Read max experiments from config file
-  state.maxExperiments = readMaxExperiments(await readConfig(ctx.host, cwd));
+  // I20: the loop's folder stands for upstream's ctx.cwd (config there, files in workDir).
+  ctx.folder = null;
+  ctx.folderSaved = null;
+  const { hasPersistedLog } = await loadFolder(ctx, await startingFolder(ctx));
+  const { dir: cwd, workDir } = ctx.folder!;
 
   // Auto-enter autoresearch mode only when a persisted experiment log exists.
   // A recorded `/autoresearch on|off` in this session wins; otherwise same-cwd
@@ -214,11 +317,7 @@ export const reconstructState = async (ctx: Ctx): Promise<void> => {
  */
 export async function restoreAfterReload(ctx: Ctx, loop: LoopState): Promise<void> {
   const runtime = ctx.runtime;
-  const cwd = await ctx.host.sessionCwd();
-  const workDir = await resolveWorkDir(ctx.host, cwd);
-  const { state } = await loadExperimentState(ctx, workDir);
-  runtime.state = state;
-  state.maxExperiments = readMaxExperiments(await readConfig(ctx.host, cwd));
+  await loadFolder(ctx, loop.folder ?? (await startingFolder(ctx)));
 
   runtime.experimentsThisSession = loop.experimentsThisSession;
   runtime.autoResumeTurns = loop.autoResumeTurns;

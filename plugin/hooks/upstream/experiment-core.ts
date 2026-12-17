@@ -532,11 +532,13 @@ export const IN_FLIGHT_RESUME_PREFIX =
 
 // ported from pi-autoresearch@939ede8 index.ts:1287-1303
 // Changed from upstream (D13): `web` is listed beside `export`, which it is an alias of.
+// Changed from upstream (I21): `resume` carries on this session's loop.
 export const autoresearchHelp = () =>
   [
-    "Usage: /autoresearch [off|clear|web|export|dashboard|<text>]",
+    "Usage: /autoresearch [resume|off|clear|web|export|dashboard|<text>]",
     "",
     "<text> enters autoresearch mode and starts or resumes the loop.",
+    "resume (or /autoresearch-resume) carries on this session's loop, in the folder it ran in.",
     "off leaves autoresearch mode.",
     "clear deletes the session log (.auto/log.jsonl) and turns autoresearch mode off.",
     "web (or export) opens a local live dashboard for the session log in your browser.",

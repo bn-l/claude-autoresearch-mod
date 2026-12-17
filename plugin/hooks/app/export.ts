@@ -8,7 +8,8 @@ import { posix as path } from "../upstream/vendor/path.js";
 import { extractAutoresearchSessionName } from "../upstream/jsonl.ts";
 import { NOTICES } from "../upstream/experiment-core.ts";
 import type { Host, Spawned } from "./host.ts";
-import { resolveWorkDir, sessionFilesOf, type Ctx } from "./context.ts";
+import { sessionFilesOf, type Ctx } from "./context.ts";
+import { loopFolder } from "./activation.ts";
 
 interface DashboardServer {
   workDir: string;
@@ -129,7 +130,7 @@ export function broadcastDashboardUpdate(ctx: Ctx, workDir: string): void {
 
 export async function exportDashboard(ctx: Ctx): Promise<void> {
   const host: Host = ctx.host;
-  const workDir = await resolveWorkDir(host, await host.sessionCwd());
+  const { workDir } = await loopFolder(ctx);
   const files = await sessionFilesOf(host, workDir);
   const jsonlPath = files.path("log");
 
